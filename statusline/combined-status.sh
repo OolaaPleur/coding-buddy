@@ -93,18 +93,43 @@ try:
         ctx_tokens = sum(cu.get(k) or 0 for k in ('input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens')) or None
     if ctx_tokens is None and ctx_pct is not None and ctx_size:
         ctx_tokens = round(ctx_pct * ctx_size / 100)
+    # used_percentage is measured against the auto-compact window (e.g. 400k), not
+    # context_window_size (e.g. 1M), and the JSON carries no field for that window.
+    # Derive it from tokens / percentage; the percentage is an integer, so only from
+    # 10% up, rounded to 10k, and only when clearly smaller than the full size
+    # (the window never exceeds it; a larger estimate means inconsistent data).
+    ctx_window = ctx_size
+    if ctx_tokens and ctx_pct and ctx_pct >= 10 and ctx_size:
+        est = ctx_tokens * 100 / ctx_pct
+        if est < ctx_size * 0.95:
+            ctx_window = int(round(est / 10000) * 10000)
     model = data.get('model', {}).get('display_name') or data.get('model', {}).get('id')
     rl = data.get('rate_limits', {})
     rl5h_pct    = rl.get('five_hour', {}).get('used_percentage') if isinstance(rl, dict) else None
     rl5h_reset  = rl.get('five_hour', {}).get('resets_at')       if isinstance(rl, dict) else None
     rl7d_pct    = rl.get('seven_day', {}).get('used_percentage') if isinstance(rl, dict) else None
     rl7d_reset  = rl.get('seven_day', {}).get('resets_at')       if isinstance(rl, dict) else None
+    # Keep the last rate-limit numbers in a file, so Claude itself can read how much
+    # of the 5h / 7d windows is left (the status line is the only place they arrive).
+    if rl5h_pct is not None or rl7d_pct is not None:
+        try:
+            import os, time
+            d = os.path.join(os.environ.get('XDG_STATE_HOME') or os.path.join(os.path.expanduser('~'), '.local', 'state'), 'claude-ctx-history')
+            os.makedirs(d, exist_ok=True)
+            tmp = os.path.join(d, 'rate-limits.json.tmp.' + str(os.getpid()))
+            with open(tmp, 'w') as f:
+                json.dump({'five_hour': {'used_percentage': rl5h_pct, 'resets_at': rl5h_reset},
+                           'seven_day': {'used_percentage': rl7d_pct, 'resets_at': rl7d_reset},
+                           'updated_at': int(time.time())}, f)
+            os.replace(tmp, os.path.join(d, 'rate-limits.json'))
+        except Exception:
+            pass
     effort      = data.get('effort', {}).get('level')
     thinking    = data.get('thinking', {}).get('enabled', False)
     print(json.dumps({
         'ctx_pct':   ctx_pct,
         'ctx_tokens': ctx_tokens or None,
-        'ctx_size':  ctx_size,
+        'ctx_size':  ctx_window,
         'session_id': data.get('session_id') or '',
         'cache_expires': (data.get('prompt_cache') or {}).get('expires_at') if isinstance(data.get('prompt_cache'), dict) else None,
         'rl5h_pct':  rl5h_pct,

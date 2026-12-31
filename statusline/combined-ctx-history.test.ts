@@ -335,6 +335,18 @@ describe("combined statusline context history", () => {
     });
   });
 
+  test("shows the auto-compact window that used_percentage is measured against", () => {
+    const fixture = createFixture();
+    const cw = { ...usage(211_750), used_percentage: 53 }; // 211,750 of a 400k window
+    expect(render(fixture, cw).used).toBe("212k/400k");
+  });
+
+  test("keeps the full window below 10% (percentage too coarse to derive one)", () => {
+    const fixture = createFixture();
+    const cw = { ...usage(30_000), used_percentage: 8 }; // 30k of 400k, but only 8%
+    expect(render(fixture, cw).used).toBe("30k/1M");
+  });
+
   test("falls back to used_percentage * context_window_size without current_usage", () => {
     const fixture = createFixture();
 
@@ -359,7 +371,7 @@ describe("combined statusline context history", () => {
     const fixture = createFixture();
 
     const rendered = render(fixture, {
-      used_percentage: 50,
+      used_percentage: 17,
       context_window_size: 200_000,
       current_usage: {
         input_tokens: 1_000,
